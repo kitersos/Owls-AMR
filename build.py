@@ -3,6 +3,7 @@ import hashlib,os,secrets,subprocess,sys,tempfile,zipfile
 from pathlib import Path
 base=Path(__file__).resolve().parent
 apk,sdk,out,key=map(lambda p:Path(p).resolve(),sys.argv[1:5])
+iso_fix=os.getenv('ALMR_ISO_FD_FIX','1')=='1'
 if out.exists():raise FileExistsError(out)
 if hashlib.sha256(apk.read_bytes()).hexdigest()!='ec28838070da7a8084ceba1532f3248c607732b19c20de5076f0a95ada2a6abf':raise ValueError('Unsupported APK build')
 bt=sdk/'build-tools/36.0.0'
@@ -11,6 +12,11 @@ def run(*args):subprocess.run(args,cwd=wd,check=True)
 def sign(*args):run('java','-jar',bt/'lib/apksigner.jar',*args)
 with tempfile.TemporaryDirectory(dir=out.parent) as wd:
  w=Path(wd)
+ if iso_fix:
+  host='windows-x86_64' if os.name=='nt' else 'darwin-x86_64' if sys.platform=='darwin' else 'linux-x86_64'
+  ndk=Path(os.getenv('ANDROID_NDK_HOME',sdk.parent/'android-ndk-r29'))
+  compiler=ndk/'toolchains/llvm/prebuilt'/host/'bin'/('clang++.exe' if os.name=='nt' else 'clang++')
+  run(compiler,'--target=aarch64-linux-android26','-std=c++17','-O2','-fPIC','-shared','-fvisibility=hidden','-Wl,-z,max-page-size=16384','-Wl,-soname,libiso.so',base/'iso_fd.cpp','-llog','-o',w/'libiso.so')
  with zipfile.ZipFile(apk) as z:
   (w/'original.dex').write_bytes(z.read('classes.dex'))
   (w/'ko.txt').write_bytes((base/'ko.txt').read_bytes())
@@ -38,6 +44,9 @@ with tempfile.TemporaryDirectory(dir=out.parent) as wd:
    for entry in z.infolist():
     n=entry.filename
     b=z.read(n)
+    if n=='lib/arm64-v8a/librexruntime.so' and iso_fix:
+     from iso_runtime import patch_runtime
+     b=patch_runtime(b)
     if n=='lib/arm64-v8a/libmain.so':
      import struct
      classic=bytearray(b)
@@ -51,7 +60,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as wd:
      def enc(v):return v.encode('utf-16le')
      # Keep fully qualified Java/JNI names unchanged.
      old=enc('com.alice.android')
-     new=enc('com.alice.krtrial')
+     new=enc(os.getenv('ALMR_PACKAGE','com.alice.krtrial'))
      assert len(old)==len(new)
      b=b.replace(old+b'\0\0',new+b'\0\0').replace(old+enc('.reports'),new+enc('.reports'))
      if n=='AndroidManifest.xml':
@@ -63,8 +72,8 @@ with tempfile.TemporaryDirectory(dir=out.parent) as wd:
      b=(base/'owl-amr.png').read_bytes()
      assert b.startswith(bytes.fromhex('89504e470d0a1a0a'))
     if n=="AndroidManifest.xml":
-     from return_manifest import with_return_activity
-     b=with_return_activity(b)
+     from return_manifest import with_return_activity,with_ui21_version
+     b=with_ui21_version(with_return_activity(b))
     if n in paths:
      n=n[:-3]+'xml'
      b=xml
@@ -76,6 +85,8 @@ with tempfile.TemporaryDirectory(dir=out.parent) as wd:
      assert b.count(bytes.fromhex('0100027f'))==1
      b=b.replace(bytes.fromhex('0100027f'),bytes.fromhex('0000027f'))
     a.writestr(n,b,compress_type=entry.compress_type)
+   if iso_fix:
+    a.write(w/'libiso.so','lib/arm64-v8a/libiso.so',compress_type=zipfile.ZIP_STORED)
    for part in ('cgame','fgame','fakk2'):
     lib='libwonder1_'+part+'.so'
     a.write(base/lib,'lib/arm64-v8a/'+lib,compress_type=zipfile.ZIP_STORED)
@@ -93,6 +104,11 @@ with tempfile.TemporaryDirectory(dir=out.parent) as wd:
  with zipfile.ZipFile(apk) as a,zipfile.ZipFile(w/'signed.apk') as b:
   assert not b.testzip()
   for n in a.namelist():
-   if n.startswith('lib/'):assert a.read(n)==b.read(n)
+   if n.startswith('lib/'):
+    expected=a.read(n)
+    if n=='lib/arm64-v8a/librexruntime.so' and iso_fix:
+     from iso_runtime import patch_runtime
+     expected=patch_runtime(expected)
+    assert expected==b.read(n)
  (w/'signed.apk').rename(out)
 print(out)

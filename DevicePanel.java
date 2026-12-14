@@ -43,6 +43,11 @@ public final class DevicePanel {
    if(!prepareClassic())throw new IllegalStateException("1편 모듈 준비 실패");
    if(!Collections.replaceAll(args,"--sa2_renderer=renut","--sa2_renderer=xenos"))throw new IllegalStateException("renderer");
    Collections.replaceAll(args,"--sa2_renut_chain_reuse=false","--gpu_plugin=xenos");
+  }else{
+   int cap=hostApp==null?30:hostApp.getSharedPreferences("kr_ui",0).getInt("frame_rate",30);
+   cap=cap==60?60:30;
+   args.add("--alice_frame_rate="+cap);
+   android.util.Log.i("AliceKR","main frame limit="+cap);
   }
   android.util.Log.i("AliceKR",classic?"American McGee / Xenos":"Madness Returns / ReNUT");
   return args.toArray(dest);
@@ -147,22 +152,68 @@ public final class DevicePanel {
   FragmentManager fm=a.getFragmentManager();
   PackPicker picker=(PackPicker)fm.findFragmentByTag("kr-pack");
   if(picker==null){picker=new PackPicker();fm.beginTransaction().add(picker,"kr-pack").commitNow();}
-  picker.label=null;
+  picker.label=classicZip;
   picker.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip"),73);
  }
+ private TextView classicZip;
+ private void classicFileRow(){
+  try{
+   View folder=(View)field("valGameFolder").get(a);
+   ViewGroup folderRow=(ViewGroup)folder.getParent();
+   LinearLayout files=(LinearLayout)folderRow.getParent();
+   int position=files.indexOfChild(folderRow)+2;
+   LinearLayout temporary=new LinearLayout(a);
+   temporary.setOrientation(LinearLayout.VERTICAL);
+   Method pill=a.getClass().getDeclaredMethod("addPill",LinearLayout.class,String.class,View.OnClickListener.class);
+   pill.setAccessible(true);
+   classicZip=(TextView)pill.invoke(a,temporary,"1편 DLC ZIP",(View.OnClickListener)v->{try{pickClassic();}catch(Exception ex){error(ex);}});
+   classicZip.setText((hasFirst(packRoot(a))?"설치됨 · ":"")+"ZIP 선택 ›");
+   classicZip.setTextSize(12.5f);
+   while(temporary.getChildCount()>0){
+    View child=temporary.getChildAt(0);temporary.removeViewAt(0);files.addView(child,position++);
+   }
+  }catch(Exception ex){android.util.Log.e("AliceKR","DLC file row",ex);error(ex);}
+ }
  private void classicRow(LinearLayout column){
+  TextView cache=null;
+  for(int i=0;i<column.getChildCount();i++){
+   View child=column.getChildAt(i);
+   if(child instanceof TextView && ((TextView)child).getText().toString().equals("파이프라인 캐시 지우기"))cache=(TextView)child;
+  }
+  if(cache==null)throw new IllegalStateException("캐시 버튼을 찾을 수 없습니다.");
+  int position=column.indexOfChild(cache);
+  column.removeView(cache);
+  if(position>0 && column.getChildAt(position-1).getClass()==View.class){column.removeViewAt(--position);}
   LinearLayout row=new LinearLayout(a);
   for(int j=0;j<2;j++){
-   TextView v=text(j==0?"아메리칸 맥기 앨리스":"1편 ZIP",j==0?14:12,j==0?0xffffe4ad:accent);
+   TextView v=j==0?text("1편 실행",14,0xffffe4ad):cache;
+   if(j==1){v.setText("파이프라인 캐시\n지우기");v.setTextSize(12.5f);v.setTextColor(0xfff3e8dc);}
    v.setGravity(Gravity.CENTER);v.setTypeface(Typeface.DEFAULT_BOLD);
+   v.setMaxLines(2);v.setIncludeFontPadding(true);v.setPadding(dp(5),dp(4),dp(5),dp(4));
+   v.setMinimumHeight(dp(48));
    v.setFocusable(true);v.setBackground(box(0xff292122,0xff946c41));
    v.setOnFocusChangeListener((item,on)->item.setBackground(box(on?0xff624234:0xff292122,on?0xffffdfa1:0xff946c41)));
    if(j==0)v.setOnClickListener(view->startClassic());
-   else v.setOnClickListener(view->{try{pickClassic();}catch(Exception e){error(e);}});
-   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,j==0?2.6f:1);if(j==1)lp.leftMargin=dp(5);row.addView(v,lp);
+   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,j==0?1:1.25f);if(j==1)lp.leftMargin=dp(6);row.addView(v,lp);
   }
-  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(44));lp.topMargin=dp(6);
-  column.addView(row,Math.max(0,column.getChildCount()-1),lp);
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(52));lp.topMargin=dp(6);
+  column.addView(row,position,lp);
+ }
+ private void fitLaunchColumn(LinearLayout column){
+  int launch=-1;
+  for(int i=0;i<column.getChildCount();i++){
+   View child=column.getChildAt(i);
+   if(child instanceof TextView && ((TextView)child).getText().toString().equals("매드니스 리턴즈 실행")){launch=i;break;}
+  }
+  if(launch<=0)return;
+  LinearLayout information=new LinearLayout(a);information.setOrientation(LinearLayout.VERTICAL);
+  for(int i=0;i<launch;i++){
+   View child=column.getChildAt(0);column.removeViewAt(0);information.addView(child);
+  }
+  ScrollView scroll=new ScrollView(a);scroll.setVerticalScrollBarEnabled(false);
+  scroll.addView(information,new ScrollView.LayoutParams(-1,-2));
+  column.setGravity(Gravity.TOP);
+  column.addView(scroll,0,new LinearLayout.LayoutParams(-1,0,1));
  }
  private static native boolean takeReturn();
  private static native int classicFrames();
@@ -355,6 +406,7 @@ public final class DevicePanel {
     .setPositiveButton("확인",(dlg,which)->ui.edit().putBoolean("dump_notice",true).apply()).show();
   });
   panel.classicRow(column);
+  root.post(panel::classicFileRow);
   panel.syncResolution(a.getSharedPreferences("kr_ui",0).getInt("high",0));
   TextView b=panel.text("기기 설정 · 백업 · DLC",13,panel.accent);
   b.setGravity(Gravity.CENTER);b.setTypeface(Typeface.DEFAULT_BOLD);
@@ -363,6 +415,7 @@ public final class DevicePanel {
   b.setOnClickListener(v->{try{panel.open();}catch(Exception e){panel.error(e);}});
   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,panel.dp(44));p.topMargin=panel.dp(8);
   p.height=panel.dp(56);column.addView(b,p);
+  panel.fitLaunchColumn(column);
   b.post(new Runnable(){
    public void run(){
     if(!b.isAttachedToWindow())return;
@@ -721,14 +774,20 @@ public final class DevicePanel {
    if((request!=72&&request!=73)||result!=Activity.RESULT_OK||data==null||data.getData()==null||getActivity()==null)return;
    Context c=getActivity().getApplicationContext();
    android.net.Uri uri=data.getData();
-   if(label!=null)label.setText("파일 확인 및 설치 중… 완료될 때까지 기다려 주세요.");
+   if(label!=null)label.setText(request==73?"설치 중…":"파일 확인 및 설치 중… 완료될 때까지 기다려 주세요.");
    new Thread(()->{
     String message;
     try{installPack(c,uri,request==73);message=packStatus(c);}
     catch(Exception e){message=e.getMessage()!=null&&(e.getMessage().startsWith("기존")||e.getMessage().startsWith("지원")||e.getMessage().startsWith("저장"))?e.getMessage():"설치 실패 · DLC 파일과 저장 공간을 확인하세요.";}
     final String done=message;
     new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{
-     if(label!=null&&label.isAttachedToWindow())label.setText(done);
+     if(label!=null&&label.isAttachedToWindow()){
+      if(request==73){
+       boolean installed=false;
+       try{installed=hasFirst(packRoot(c));}catch(IOException ignored){}
+       label.setText(installed?"설치됨 · ZIP 변경 ›":"ZIP 선택 ›");
+      }else label.setText(done);
+     }
      Toast.makeText(c,done,Toast.LENGTH_LONG).show();
     });
    },"AliceDlc").start();
@@ -833,6 +892,10 @@ public final class DevicePanel {
     pad.postDelayed(this,1000);
    }
   });
+  input.addView(text("본편 프레임 제한",14,Color.WHITE));
+  RadioGroup frameRate=group(new String[]{"30 FPS · 기본","60 FPS · 시험"},kr.getInt("frame_rate",30)==60?1:0);
+  input.addView(frameRate);
+  input.addView(text("다음 본편 실행부터 적용됩니다. 1편은 자체 프레임 설정을 사용합니다.",12,0xffb4c6ce));
   List<String> labels=new ArrayList<>();List<Integer> keys=new ArrayList<>();
   labels.add("시스템 기본");keys.add(-2);
   if(pan&&faux){
@@ -891,7 +954,7 @@ public final class DevicePanel {
       field("presetIdx").setInt(a,4);field("resIdx").setInt(a,res);field("anisoIdx").setInt(a,aniso);
       edit.putInt("preset_i",4).putInt("res_i",res).putInt("aniso_i",aniso);
      }
-     call("refreshUI");edit.apply();prefs.edit().putBoolean("show_stats",fps.isChecked()).putBoolean("hide_with_gamepad",padHide.isChecked()).apply();a.getSharedPreferences("kr_ui",0).edit().putBoolean("hp_zero",hp.isChecked()).putBoolean("idle",idle.isChecked()).apply();
+     call("refreshUI");edit.apply();prefs.edit().putBoolean("show_stats",fps.isChecked()).putBoolean("hide_with_gamepad",padHide.isChecked()).apply();a.getSharedPreferences("kr_ui",0).edit().putBoolean("hp_zero",hp.isChecked()).putBoolean("idle",idle.isChecked()).putInt("frame_rate",frameRate.getCheckedRadioButtonId()==frameRate.getChildAt(1).getId()?60:30).apply();
      Toast.makeText(a,"설정을 저장했습니다. 다음 게임 시작 시 적용됩니다.",Toast.LENGTH_SHORT).show();
     }catch(Exception e){error(e);}
    }).create();

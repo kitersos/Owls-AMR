@@ -21,3 +21,30 @@ def with_return_activity(b):
  node=tag(258,76)+struct.pack('<6H',20,20,2,0,0,0)+attr(3,52)+attr(51,53)+tag(259,24)
  body=pool+ids+b[2140:pos]+node+b[pos:]
  return b[:4]+u(len(body)+8)+body
+
+def with_ui21_version(original):
+ data=bytearray(original)
+ before=struct.pack('<H',10)+'0.5.0-beta'.encode('utf-16le')+bytes(2)
+ after=struct.pack('<H',4)+'UI21'.encode('utf-16le')+bytes(14)
+ assert len(before)==len(after) and data.count(before)==1
+ data=data.replace(before,after)
+ ids=[]
+ changed=0
+ pos=8
+ while pos<len(data):
+  kind,header,size=struct.unpack_from('<HHI',data,pos)
+  assert size>=header and size>0
+  if kind==0x180:
+   ids=list(struct.unpack_from('<'+'I'*((size-header)//4),data,pos+header))
+  if kind==0x102:
+   start,stride,count=struct.unpack_from('<HHH',data,pos+24)
+   for j in range(count):
+    attr=pos+16+start+j*stride
+    name=struct.unpack_from('<I',data,attr+4)[0]
+    if name<len(ids) and ids[name]==0x0101021b:
+     assert struct.unpack_from('<I',data,attr+16)[0]==7
+     struct.pack_into('<I',data,attr+16,21)
+     changed+=1
+  pos+=size
+ assert changed==1
+ return bytes(data)
